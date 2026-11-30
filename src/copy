@@ -1,0 +1,45 @@
+use std::net::*;
+use std::io::Read;
+use std::io::Write;
+use std::thread;
+use std::sync::*;
+fn main() {
+    // listen to port 8080
+    let listener = TcpListener::bind("127.0.0.1:8080").expect("failed to connect to TcpListener");
+    println!("server is up");
+
+    let client_list = Arc::new(Mutex::new(Vec::new())); // shared list, each client get a handle to it
+    // runs once per client
+    for stream in listener.incoming() { // stream = connection to one client
+        match stream {
+            Ok(mut stream) => {
+                println!("new connection: {}", stream.peer_addr().unwrap());
+                let clients = Arc::clone(&client_list); // give each connection a clone of client_list
+
+                thread::spawn(move ||  { // take over the new connection
+                    let mut buffer = [0u8; 512]; // unique buffer per connection
+                    let clone_stream = stream.try_clone().unwrap(); // clone of stream, still points to the same thing as stream
+                    clients.lock().unwrap().push(clone_stream); // push client to list(clients)
+
+                    loop { // n = number of bytes in this read of stream
+                        let n = stream.read(&mut buffer).expect("connection failed");
+
+                        if n == 0 { break }
+                        else { // print newly arrived bytes as text
+                            print!("{}", String::from_utf8_lossy(&buffer[..n]));
+                            // lock the list, list is the 'key'
+                            let mut list = clients.lock().unwrap();
+                            for c in list.iter_mut() { // c = all streams borrowed, once per loop with perms to change it
+                                let _ = c.write_all(&buffer[..n]);
+                            }
+                        }
+                    }
+                });
+            }
+            Err(e) => println!("connection failed: {}", e)
+        }
+
+    }
+
+
+}
